@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recall Knowledge</title>
+<link href="https://fonts.googleapis.com/css2?family=Alegreya:wght@400;700&family=Alegreya+Sans:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e8ecea;--page:#fbfcfb;--ink:#1d2a2e;--bar:#26363b;--accent:#1f6f66;--lie:#a3346b}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#12191c;--page:#1b2529;--ink:#e3ebe8;--bar:#57707a;--accent:#6cc4b5;--lie:#ef8fbe}}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "Alegreya Sans",system-ui,sans-serif}
+main{max-width:42rem;margin:auto;padding:1rem}
+h1,h2{font-family:Alegreya,Georgia,serif;line-height:1.3}
+h2{font-size:1.2rem;border-bottom:3px double var(--accent);margin:1.5rem 0 .5rem}
+.panel{background:var(--page);padding:1rem;border-radius:6px;margin-bottom:1rem}
+.bar{display:inline-block;width:2.6em;height:.9em;background:var(--bar);border-radius:2px;margin-right:.3em;vertical-align:-.05em}
+.hidden{opacity:.4}.lie{color:var(--lie)}
+button,select,input{font:inherit;color:inherit;background:var(--page);border:1px solid var(--accent);border-radius:4px;padding:.25rem .5rem}
+button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
+input[type=number]{width:4.5em}
+label{display:inline-block;margin:0 .8rem .5rem 0}
+</style>
+</head>
+<body>
+<main>
+  <label><input type="checkbox" id="dm"> DM view</label>
+  <div class="panel">
+    <h1 id="name"></h1>
+    <div id="sheet"></div>
+  </div>
+  <div class="panel">
+    <label>Character <select id="who"></select></label>
+    <label>Ask about <select id="topic"></select></label>
+    <label>Nature modifier <input type="number" id="mod"></label>
+    <label>Physical d20 (optional) <input type="number" id="die" min="1" max="20"></label>
+    <button id="roll">Recall Knowledge</button>
+    <p id="msg" aria-live="polite"></p>
+  </div>
+  <div class="panel" id="tools" hidden>
+    <label><input type="checkbox" id="secret" checked> Secret rolls</label>
+    <div id="party"></div>
+    <ul id="log"></ul>
+  </div>
+</main>
+<script>
+// Made-up creature: level 3 (DC 18), uncommon (+2)
+const creature = { name: "Mirefen Lantern-Eater", baseDC: 20 };
+const sections = [
+  { title: "Appearance", offset: -2, lie: "Its hide is bone dry, even in water.",
+    facts: ["A heron-legged beast with a wide, toad-like mouth.", "A pale glow pulses inside its throat."] },
+  { title: "Habits", offset: 0, lie: "It sleeps all night and hunts at noon.",
+    facts: ["It swallows lanterns and lures travellers with their light.", "It hunts alone in fog and flees from loud bells."] },
+  { title: "Defenses", offset: 2, lie: "Its Will save is by far its strongest.",
+    facts: ["Its Fortitude is high, but its Reflex is poor.", "It resists fire 5."] },
+  { title: "Weaknesses", offset: 5, lie: "It is badly hurt by water.",
+    facts: ["It has weakness 5 to cold iron.", "A critical hit to the throat makes it spit out its light, blinding it."] }
+];
+const party = [["Brin", 9], ["Sefa", 7], ["Odo", 4]].map(([name, mod]) =>
+  ({ name, mod, allowed: true, locked: false, wins: 0 }));
+sections.forEach(s => { s.shown = s.facts.map(() => false); s.lied = false; });
+
+const $ = id => document.getElementById(id);
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+function line(text, shown, cls) {
+  const p = el("p", "", cls);
+  if (shown) p.textContent = text;
+  else if ($("dm").checked) { p.textContent = text; p.classList.add("hidden"); }
+  else text.split(" ").forEach(() => p.append(el("span", "", "bar"))); // same width, so length isn't a clue
+  return p;
+}
+function toggle(label, on, change) {
+  const wrap = el("label"), box = el("input");
+  box.type = "checkbox"; box.checked = on;
+  box.onchange = () => { change(box.checked); render(); };
+  wrap.append(box, " " + label);
+  return wrap;
+}
+function render() {
+  const dm = $("dm").checked;
+  const known = sections.some(s => s.lied || s.shown.includes(true));
+  $("name").textContent = known || dm ? creature.name : "Unknown creature";
+  $("sheet").replaceChildren();
+  sections.forEach(s => {
+    $("sheet").append(el("h2", s.title));
+    if (dm) {
+      const input = el("input"), label = el("label", "DC ");
+      input.type = "number"; input.value = creature.baseDC + s.offset;
+      input.onchange = () => { s.offset = Number(input.value) - creature.baseDC; };
+      label.append(input); $("sheet").append(label);
+    }
+    s.facts.forEach((f, i) => {
+      $("sheet").append(line(f, s.shown[i]));
+      if (dm) $("sheet").append(toggle("Revealed", s.shown[i], v => s.shown[i] = v));
+    });
+    // Players see a false fact exactly like a true one
+    if (s.lied) $("sheet").append(line(s.lie, true, dm ? "lie" : ""));
+    if (dm && s.lied) $("sheet").append(toggle("False fact showing", true, v => s.lied = v));
+  });
+  $("tools").hidden = !dm;
+  $("party").replaceChildren(...party.map(c => {
+    const row = el("div");
+    row.append(toggle(c.name + " can roll", c.allowed, v => c.allowed = v),
+               toggle("Locked after failure", c.locked, v => c.locked = v));
+    return row;
+  }));
+  const c = party[$("who").value];
+  $("roll").disabled = !c.allowed || c.locked;
+}
+function recall() {
+  const c = party[$("who").value], s = sections[$("topic").value];
+  if (s.shown.every(Boolean)) { $("msg").textContent = "You already know everything about that."; return; }
+  const typed = $("die").value;
+  const die = typed ? Number(typed) : 1 + Math.floor(Math.random() * 20);
+  if (!Number.isInteger(die) || die < 1 || die > 20) { $("msg").textContent = "Enter a d20 result from 1 to 20."; return; }
+  const total = die + Number($("mod").value);
+  const dc = creature.baseDC + s.offset + 2 * c.wins; // harder after each success
+  let degree = total >= dc + 10 ? 3 : total >= dc ? 2 : total <= dc - 10 ? 0 : 1;
+  if (die === 20) degree = Math.min(3, degree + 1);
+  if (die === 1) degree = Math.max(0, degree - 1);
+
+  let reveals = degree === 3 ? 2 : degree === 2 ? 1 : 0;
+  s.shown = s.shown.map(v => v || (reveals > 0 && reveals-- > 0));
+  if (degree >= 2) c.wins++; else c.locked = true;
+  if (degree === 0) s.lied = true;
+
+  const rolled = $("secret").checked ? "" : ` (rolled ${die}, total ${total})`;
+  $("msg").textContent = (degree === 1 ? `${c.name} can't recall anything.` : `${c.name} recalls something.`) + rolled;
+  const result = ["critical failure", "failure", "success", "critical success"][degree];
+  $("log").prepend(el("li", `${c.name}, ${s.title}: ${die} + ${$("mod").value} = ${total} vs DC ${dc}, ${result}`));
+  $("die").value = "";
+  render();
+}
+party.forEach((c, i) => $("who").add(new Option(c.name, i)));
+sections.forEach((s, i) => $("topic").add(new Option(s.title, i)));
+$("mod").value = party[0].mod;
+$("mod").onchange = () => party[$("who").value].mod = Number($("mod").value);
+$("who").onchange = () => { $("mod").value = party[$("who").value].mod; $("msg").textContent = ""; render(); };
+$("dm").onchange = render;
+$("roll").onclick = recall;
+render();
+</script>
+</body>
+</html>
